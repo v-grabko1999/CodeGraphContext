@@ -2287,9 +2287,11 @@ def build_function_call_groups(
                 _lang_imports_cache[caller_lang] = filtered
         return _lang_imports_cache[caller_lang]
 
+    # A dict for its keys: every call site that passes the same callback names the same
+    # target, and each target makes an edge per call of the parameter.
     callback_arg_targets: Dict[
-        Tuple[str, str, str], List[Tuple[str, str, Optional[int]]]
-    ] = defaultdict(list)
+        Tuple[str, str, str], Dict[Tuple[str, str, Optional[int]], None]
+    ] = defaultdict(dict)
 
     # Precompute name -> [(file_path, func)] once (O(F)). Previously functions_named
     # scanned the entire function_index per call, making the callback-argument
@@ -2318,6 +2320,15 @@ def build_function_call_groups(
             lang = _path_lang[path] = detect_lang_from_path(path)
         return languages_are_compatible(caller_lang, lang)
 
+    # The targets of a parameter are read only where its own function calls it, so a
+    # parameter no call in the file names needs none. Without this, short names shared
+    # by thousands of functions (`f(a, b)`) pair up into gigabytes on a large repository.
+    called_names = {
+        (_resolved_posix(fd["path"]), call.get("name"))
+        for fd in all_file_data
+        for call in fd.get("function_calls", [])
+    }
+
     for fd in all_file_data:
         caller_fp = _resolved_posix(fd["path"])
         caller_site_lang = detect_lang_from_path(caller_fp)
@@ -2333,6 +2344,8 @@ def build_function_call_groups(
                 for param_index, param in enumerate(params):
                     if param_index >= len(call_args):
                         break
+                    if (callee_fp, param) not in called_names:
+                        continue
                     arg_text = str(call_args[param_index]).strip()
                     if not re.fullmatch(r"[A-Za-z_]\w*", arg_text):
                         continue
@@ -2347,9 +2360,9 @@ def build_function_call_groups(
                         if same_file:
                             callback_matches = same_file
                     for target_fp, target_fn in callback_matches:
-                        callback_arg_targets[(callee_fp, callee_name, param)].append(
+                        callback_arg_targets[(callee_fp, callee_name, param)][
                             (target_fp, arg_text, target_fn.get("line_number"))
-                        )
+                        ] = None
 
     # Python from-import bindings resolve through the imported module's file; built
     # on the first Python file, over every file of the run.
@@ -2956,7 +2969,7 @@ def build_function_call_groups(
                         continue
                     callback_targets = callback_arg_targets.get(
                         (caller_file_path, enclosing_fn["name"], called_name),
-                        [],
+                        {},
                     )
                     if callback_targets:
                         for target_fp, target_name, target_line in callback_targets:

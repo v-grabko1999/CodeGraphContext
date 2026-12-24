@@ -8,6 +8,7 @@ language-compatible with the call site.
 
 from __future__ import annotations
 
+import tracemalloc
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -78,3 +79,28 @@ def test_callback_candidates_are_filtered_by_the_call_sites_language(tmp_path):
         "js/cb.js": "function onlyJsCb() {}\n",
     })
     assert not [r for r in rows if r[2] == "onlyJsCb"], rows
+
+
+def test_a_callback_passed_at_many_call_sites_makes_one_edge(tmp_path):
+    """Every call site that passes the same callback names the same target."""
+    sites = "".join(f"def go{i}():\n    reg(handler)\n\n" for i in range(20))
+    rows = _resolve(tmp_path, {
+        "app.py": "def handler():\n    pass\n\ndef other():\n    pass\n\ndef reg(fn):\n    fn()\n\n"
+        + sites + "def last():\n    reg(other)\n",
+    })
+    assert [r[2] for r in rows if r[4] == 3] == ["handler", "other"], rows
+
+
+def test_parameters_that_are_never_called_take_no_memory(tmp_path):
+    """`f(a, b)` with functions named `f`, `a` and `b` all over the repository: the names
+    pair up into callbacks nobody calls, which took gigabytes on a large one."""
+    tree = {f"callers/m{i}.py": "def f(a, b):\n    pass\n\ndef go():\n    f(a, b)\n" for i in range(50)}
+    tree.update({f"names/n{i}.py": "def a():\n    pass\n\ndef b():\n    pass\n" for i in range(50)})
+    tracemalloc.start()
+    try:
+        rows = _resolve(tmp_path, tree)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert not [r for r in rows if r[4] == 3], rows
+    assert peak < 8 * 1024 * 1024
