@@ -23,6 +23,7 @@ from typing import Optional, Tuple, Dict, Any, List, ClassVar
 from codegraphcontext.core.graph_query import GraphQueryInterface
 from .embedded_schema import (NODE_TABLES, REL_TABLES, NODE_PRIMARY_KEYS, NODE_PROPERTIES,
                               NODE_LIST_PROPERTIES, REL_LIST_PROPERTIES)
+from .ladybug_batches import is_checked, rows_to_repeat
 from ..utils.cypher_ddl import is_schema_ddl
 from codegraphcontext.utils.debug_log import debug_log, info_logger, error_logger, warning_logger
 
@@ -991,15 +992,16 @@ class EmbeddedSessionWrapper:
                 # Struct-CONTAINS batch wrote 12; #1710). Locally an immediate
                 # identical re-run bound the stragglers, but on CI the drop
                 # survives re-execution, so after the batched pass every row
-                # is replayed as a single-row batch through the SAME translated
-                # query. MERGE is idempotent, so the union is safe; only
-                # ladybug pays the cost. The generic per-row rewrite path is
+                # that `rows_to_repeat` cannot show to be written is replayed
+                # as a single-row batch through the SAME translated query.
+                # MERGE is idempotent, so the union is safe; only ladybug pays
+                # the cost. The generic per-row rewrite path is
                 # deliberately NOT used here — its query surgery loses ~51
                 # CONTAINS edges (the #1612 signature).
                 if (
                     getattr(self, "_backend_id", "") == "ladybugdb"
                     and "MERGE" in query
-                    and ("-[" in query or "]->" in query)
+                    and is_checked(translated_query)
                     and "RETURN" not in query.upper()
                 ):
                     _u = re.search(r"UNWIND\s+\$(\w+)\s+AS\s+\w+", translated_query)
@@ -1013,6 +1015,7 @@ class EmbeddedSessionWrapper:
                         # union of idempotent MERGEs cannot otherwise shrink).
                         _single_failures = 0
                         _first_single_error = None
+                        _rows = rows_to_repeat(self._execute_bound, translated_query, translated_params, _u.group(1))
                         for _row in _rows:
                             single = dict(translated_params)
                             single[_u.group(1)] = [_row]
