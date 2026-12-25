@@ -12,7 +12,9 @@ Types:
                                           function has a name of its own, `T·<offset>`
     ("inst", type, (argument, ...))       an instance of a generic type
     ("tparam", index)                     a type parameter, index into "tparams"
-    ("ptr", T) ("slice", T) ("array", T) ("chan", T) ("map", K, V)
+    ("ptr", T) ("slice", T) ("map", K, V)
+    ("array", T, length)                  None for a length that is not written as a number
+    ("chan", T, direction)                "<-chan", "chan<-" or "chan"
     ("func", (parameter, ...), (result, ...), is variadic)
     ("struct", ((field name, T, is embedded), ...))
     ("iface", ((method name, func type), ...), ((term, ...), ...))   a term is T or ("tilde", T)
@@ -125,7 +127,10 @@ class _Walker:
         if kind in _WRAPPED:
             self._length(node)
             element = node.child_by_field_name("element") if kind != "pointer_type" else (_named(node) or [None])[0]
-            return self._same((_WRAPPED[kind], self.type(element) if element else None))
+            type_ = self.type(element) if element else None
+            if _WRAPPED[kind] == "array":
+                return self._same(("array", type_, self._number(node.child_by_field_name("length"))))
+            return self._same((_WRAPPED[kind], type_))
         if kind == "generic_type":
             arguments = node.child_by_field_name("type_arguments")
             return self._same(("inst", self.type(node.child_by_field_name("type")), self._type_arguments(arguments)))
@@ -133,7 +138,8 @@ class _Walker:
             key, value = node.child_by_field_name("key"), node.child_by_field_name("value")
             return self._same(("map", self.type(key), self.type(value)))
         if kind == "channel_type":
-            return self._same(("chan", self.type(node.child_by_field_name("value"))))
+            direction = "".join(child.type for child in node.children if child.type in ("<-", "chan"))
+            return self._same(("chan", self.type(node.child_by_field_name("value")), direction))
         if kind == "function_type":
             return self._signature(node)[0]
         if kind == "struct_type":
@@ -144,6 +150,15 @@ class _Walker:
             terms = self._terms(node)
             return terms[0] if len(terms) == 1 and terms[0] and terms[0][0] != "tilde" else self._same(("iface", (), (terms,)))
         return None
+
+    def _number(self, node) -> Optional[int]:
+        if node is None or node.type != "int_literal":
+            return None
+        digits = self._text(node).replace("_", "")
+        try:
+            return int(digits, 0)
+        except ValueError:  # `010`, octal in Go
+            return int(digits, 8)
 
     def _length(self, node) -> None:
         length = node.child_by_field_name("length")

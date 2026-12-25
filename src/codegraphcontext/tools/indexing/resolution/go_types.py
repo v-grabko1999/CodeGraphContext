@@ -5,7 +5,7 @@
 is given a type step by step, over all files of the run, the way the Go type checker does it: the
 variable, its struct field, promoted through embedded structs, and the method of that type. A type
 that cannot be told (it comes from a package that is not indexed, for example) makes no target:
-a call has the right edge or none.
+a call has the right edge or none. Calls through an interface are the matter of `go_interfaces.py`.
 
 Types here are tuples like the recorded ones, with the names resolved:
 
@@ -16,7 +16,8 @@ Types here are tuples like the recorded ones, with the names resolved:
 
 An environment maps a type parameter, (_File, index), to its argument. None is an unknown type.
 An expression may also be a ("package", _Package), a ("type", T), a ("tuple", (T, ...)), an
-("untyped", name) constant, a ("builtin", name) or a ("function", _Function, environment).
+("untyped", name) constant, a ("builtin", name), a ("function", _Function, environment) or a method of an
+interface, ("interface", func type, iface type); the one of `error` has no iface type.
 """
 
 from __future__ import annotations
@@ -59,6 +60,7 @@ class _File:
         self.is_test = path.endswith("_test.go")
         self.build = GoBuild(path, self.facts.get("build"))
         imports = [(imp.get("alias"), imp["source"]) for imp in data.get("imports") or () if imp.get("source")]
+        self.sources = [source for _, source in imports]
         self.imports = [(alias, source) for alias, source in imports if alias not in (".", "_")]
         self.dots = [source for alias, source in imports if alias == "."]
         self.scope: Optional[Dict[str, Optional["_Package"]]] = None
@@ -87,6 +89,7 @@ class _Function(NamedTuple):
 class _Package:
     def __init__(self, directory: str, name: str):
         self.directory, self.name = directory, name
+        self.standard: Optional[str] = None  # the import path of a package of the standard library
         self.files: List[_File] = []
         self.types: Dict[str, List[_Type]] = defaultdict(list)
         self.functions: Dict[str, List[_Function]] = defaultdict(list)
@@ -299,6 +302,7 @@ class GoTypes:
             package = _Package("", data["package_name"]) if data else None
             if package:
                 package.add(_File("", data))
+                package.standard = source
             self._standard[source] = package
         return self._standard[source]
 
@@ -500,7 +504,7 @@ class GoTypes:
                 elif current[0] == "iface":
                     signature, is_whole = self._interface_method(current, name, set(), visible)
                     if signature:
-                        found.append(("interface", signature))
+                        found.append(("interface", signature, current))
                     unknown = unknown or not is_whole
                 elif current == _ERROR and name == "Error":
                     found.append(("interface", ("func", (), (("basic", "string"),), False)))
