@@ -15,6 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ....utils.jsonc import strip_jsonc
+from ...languages.js_module_scope import Declarations
 from ...languages.js_reexports import binding_imports
 from ...languages.sfc_common import _find_script_blocks, _script_content_and_offset, _script_lang
 from .python_import_targets import External, Found, Unresolved, _resolved_posix
@@ -332,6 +333,7 @@ class JavascriptImportTargets:
         self.packages = WorkspacePackages(self.files)
         self.modules = {}
         self.trees = lru_cache(maxsize=64)(self._read_trees)
+        self.declarations = lru_cache(maxsize=64)(lambda path: Declarations(self.trees(path)))
         self._depth = 0  # of the walk in `function`
 
     def _read_trees(self, path):
