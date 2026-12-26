@@ -8,7 +8,10 @@ from codegraphcontext.tools.tree_sitter_parser import TreeSitterParser
 
 LANGS = {".ts": "typescript", ".tsx": "tsx", ".js": "javascript", ".vue": "vue", ".svelte": "svelte"}
 # `aaa` comes first in every list of files with a name
-NAMESAKES = "export function load() {}\nexport function openDialog() {}\nexport function describe() {}\n"
+NAMESAKES = (
+    "export function load() {}\nexport function openDialog() {}\nexport function describe() {}\n"
+    "export class User { static of() {} }\nexport class Repo {}\n"
+)
 
 
 def _calls(root, files, tier=8):
@@ -33,6 +36,14 @@ def _calls(root, files, tier=8):
 @pytest.mark.parametrize(
     "code, target",
     [
+        ("import { User } from './models'\nfunction run() { new User() }", "models.ts:1 User"),
+        ("import { User as Person } from './models'\nfunction run() { new Person({ id: a.id }) }", "models.ts:1 User"),
+        ("import { User } from '.'\nfunction run() { new User() }", "models.ts:1 User"),
+        ("import Repo from './models'\nfunction run() { new Repo({ id: a.id }) }", "models.ts:2 Repo"),
+        ("import * as models from './models'\nfunction run() { new models.User() }", "models.ts:1 User"),
+        ("import { models } from '.'\nfunction run() { new models.User() }", "models.ts:1 User"),
+        ("import { User } from './models'\nfunction run() { User.of() }", "models.ts:1 of"),
+        ("import mover from './mover'\nfunction run() { mover({ id: a.id }) }", "mover.ts:2 mover"),
         ("import { openDialog } from './Dialog.vue'\nfunction run() { openDialog() }", "Dialog.vue:3 openDialog"),
         ("import { openDialog } from './Toast.svelte'\nfunction run() { openDialog() }", "Toast.svelte:2 openDialog"),
         ("import { load } from '#db/user'\nfunction run() { load() }", "db/user.ts:1 load"),
@@ -43,7 +54,11 @@ def _calls(root, files, tier=8):
 def test_the_definition_that_the_import_names(tmp_path, code, target):
     files = {
         "package.json": '{"name": "app", "imports": {"#db/*": "./src/db/*.ts"}}\n',
-        "src/aaa/zz.ts": NAMESAKES + "export function steps() {}\n",
+        "src/aaa/zz.ts": NAMESAKES + "export function mover() {}\nexport function steps() {}\n",
+        "src/models.ts": "export class User { static of() {} }\nexport default class Repo {}\n",
+        "src/index.ts": "export * from './models'\nexport * as models from './models'\n",
+        "src/mover.ts": "import { trace } from './trace'\nfunction mover(ctx) {}\nexport default trace({ a: 1 })(mover)\n",
+        "src/trace.ts": "export function trace(options) { return (f) => f }\n",
         "src/Dialog.vue": "<template><p /></template>\n<script>\nexport function openDialog() {}\n</script>\n",
         "src/Toast.svelte": "<script module>\n  export function openDialog() {}\n</script>\n",
         "src/db/user.ts": "export function load() {}\n",
@@ -55,11 +70,12 @@ def test_the_definition_that_the_import_names(tmp_path, code, target):
 
 @pytest.mark.parametrize(
     "source",
-    ["bun:test", "astro:content", "jsr:@std/testing", "https://esm.sh/x", "$app/navigation"],
+    ["bun:test", "astro:content", "jsr:@std/testing", "https://esm.sh/x", "$app/navigation", "./values"],
 )
 def test_an_import_that_leads_out_of_the_graph(tmp_path, source):
     files = {
         "src/aaa/zz.ts": NAMESAKES,
+        "src/values.ts": "export const load = create(() => 1)\n",
         "src/app.ts": f"import {{ load }} from '{source}'\nfunction run() {{ load() }}\n",
     }
     assert not _calls(tmp_path, files, tier=10)
@@ -123,6 +139,16 @@ def test_a_relative_import_that_a_tool_leads_elsewhere(tmp_path, source, path):
     assert _calls(tmp_path, files) == {f"run > {path}:1 load"}
 
 
+def test_a_private_namesake_behind_an_index_file(tmp_path):
+    files = {
+        "src/scene.ts": "const load = () => 1\nexport const scene = () => load()\n",
+        "src/elements.ts": "export const load = () => 2\n",
+        "src/index.ts": "export * from './scene'\nexport * from './elements'\n",
+        "src/app.ts": "import { load } from '.'\nfunction run() { load() }\n",
+    }
+    assert "run > src/elements.ts:1 load" in _calls(tmp_path, files)
+
+
 @pytest.mark.parametrize("source, path", [("$lib/server/api", "src/lib/server/api.ts"), ("$lib/api.svelte.js", "src/lib/api.svelte.ts")])
 def test_an_alias_that_no_configuration_tells(tmp_path, source, path):
     files = {
@@ -131,6 +157,18 @@ def test_an_alias_that_no_configuration_tells(tmp_path, source, path):
         "src/app.ts": f"import {{ fetchAll }} from '{source}'\nfunction run() {{ fetchAll() }}\n",
     }
     assert _calls(tmp_path, files) == {f"run > {path}:1 fetchAll"}
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "function request(config) { return (url) => url }\nexport default request({ base: '/api' })\n",
+        "export function request() {}\nfunction other() {}\nexport default axios.create(other)\n",
+    ],
+)
+def test_a_default_export_is_not_the_function_that_makes_it(tmp_path, module):
+    files = {"src/request.ts": module, "src/app.ts": "import request from './request'\nfunction run() { request('/x') }\n"}
+    assert not [call for call in _calls(tmp_path, files) if call.startswith("run")]
 
 
 def test_an_index_file_with_many_modules(tmp_path):
