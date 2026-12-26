@@ -126,6 +126,16 @@ def _print_index_phase_timings(phase_seconds: Optional[Dict[str, float]],
     console.print(table)
 
 
+def _print_damaged(graph_builder) -> None:
+    damaged = graph_builder.damaged()
+    if isinstance(damaged, list) and damaged:
+        console.print(
+            f"[yellow]⚠[/yellow]  With the links that were deleted KuzuDB lost some of {', '.join(damaged)}, by a defect of "
+            "its own. Index that again, and better into a context of its own (`cgc context create`), as this happens "
+            "whenever one of several repositories in a database is rebuilt."
+        )
+
+
 def _print_index_execution_summary(graph_builder: GraphBuilder) -> None:
     summary = getattr(graph_builder, "last_index_summary", None)
     if not summary:
@@ -405,6 +415,7 @@ def _delete_index(graph_builder, db_manager, path: Path, cgcignore_path: Optiona
     try:
         inner = graph_builder.delete_for_rebuild(path, cgcignore_path)
         console.print("[green]✓[/green] Deleted old index")
+        _print_damaged(graph_builder)
         if inner:
             console.print(
                 f"[yellow]Its files are also those of {', '.join(inner)}. "
@@ -584,6 +595,7 @@ def delete_selected_repository_helper(context: Optional[str] = None):
             console.print("Repository not found in graph: " + repo_path, markup=False)
             raise typer.Exit(code=1)
         console.print("Successfully deleted repository: " + repo_path, markup=False)
+        _print_damaged(graph_builder)
     except (KeyboardInterrupt, EOFError, typer.Abort):
         console.print("[yellow]Deletion cancelled.[/yellow]")
         raise typer.Exit(code=1)
@@ -607,6 +619,7 @@ def delete_helper(repo_path: str, context: Optional[str] = None):
     try:
         if graph_builder.delete_repository_from_graph(repo_path):
             console.print(f"[green]Successfully deleted repository: {repo_path}[/green]")
+            _print_damaged(graph_builder)
         else:
             console.print(f"[yellow]Repository not found in graph: {repo_path}[/yellow]")
             console.print("[dim]Tip: Use 'cgc list' to see available repositories.[/dim]")

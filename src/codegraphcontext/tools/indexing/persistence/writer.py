@@ -385,6 +385,7 @@ class GraphWriter:
         self._db_manager = db_manager
         self._run = ""  # the full index under way, see `forget_index_state`
         self._indexed_by = ""  # what writes all the nodes of its repository, "" if others stay
+        self.damaged: List[str] = []  # the repositories of which KuzuDB lost links, see `_links_of_others`
         if db_manager is None:
             warning_logger(
                 "[GraphWriter] db_manager not provided; "
@@ -2676,6 +2677,35 @@ class GraphWriter:
         """Delete the exact key returned by repository listing."""
         return self._delete_repository(stored_path, resolve_path=False)
 
+    def _links_of_others(self, prefix: str, spare: Sequence[str] = ()) -> Dict[str, int]:
+        """The number of links of each repository outside of *prefix*, and of those to *spare* inside, for KuzuDB only:
+        when the last links of a table are deleted, its version 0.11 also drops links of others at the next checkpoint.
+        One around *prefix* loses links in any case."""
+        if get_backend_type(self.driver, self._db_manager) != "kuzudb":
+            return {}
+
+        def _work(session):
+            query = (
+                "MATCH (r:Repository) WHERE NOT ((r.path + '/') STARTS WITH $prefix OR $prefix STARTS WITH (r.path + '/')) "
+                "OR r.path IN $spare RETURN r.path AS path"
+            )
+            paths = [row["path"] for row in session.run(query, prefix=prefix, spare=list(spare)).data()]
+            query = "MATCH (a)-[r]->() WHERE a.path STARTS WITH $prefix RETURN count(r) AS count"
+            return {path: session.run(query, prefix=path.rstrip("/") + "/").single()["count"] for path in paths}
+
+        return execute_read_operation(self.driver, "kuzudb", _work)
+
+    def _find_damage(self, prefix: str, before: Dict[str, int], spare: Sequence[str] = ()) -> None:
+        if not before:
+            return
+        with self.driver.session() as session:
+            session.run("CHECKPOINT")
+        now = self._links_of_others(prefix, spare)
+        for path in (path for path, links in before.items() if now.get(path, 0) < links):
+            warning_logger(f"KuzuDB lost links of {path} with those that were deleted")
+            self.damaged.append(path)
+            self._forget(path)
+
     def _delete_repository(self, repo_path: str, *, resolve_path: bool, spare: Sequence[str] = ()) -> bool:
         if resolve_path:
             repo_path_str = _normalize_path(repo_path)
@@ -2723,6 +2753,7 @@ class GraphWriter:
         from ..index_state import end_run, new_run  # which reads through this module
 
         self._run = self._indexed_by = ""
+        others = self._links_of_others(path_prefix, spare)
         self._forget(repo_path_str)
 
         def _mark(session):  # an interrupted deletion leaves a part of the graph
@@ -2806,6 +2837,7 @@ OPTIONAL MATCH (r)-[:CONTAINS*]->(n)
 DETACH DELETE r, n
 """, path=repo_path_str)
         execute_write_operation(self.driver, backend, _delete_repo_node)
+        self._find_damage(path_prefix, others, spare)
         info_logger(f"Deleted repository and its contents from graph: {repo_path_str}")
         return True
 

@@ -15,6 +15,8 @@ Start with `cgc version`, the actual backend, the failing command/tool arguments
 
 A running MCP server, gateway, or watcher can own the database. Stop the writer cleanly before opening a competing writer, or query through its interface. Pure-read Relate commands can open a snapshot beside its single writer; Kuzu/Ladybug stores require one owning process. Supported POSIX `list`/`stats` commands can delegate to a matching local gateway; other commands do not gain general write delegation.
 
+KuzuDB 0.11 has a defect: when the last links of a table are deleted, it also drops links of the other repositories in that database. So an index of one of several repositories, or its deletion, can damage the rest. CGC counts their links before and after, names the repositories that lost some, and marks them for a new index: run `cgc index` in each. To avoid it, give each repository a context of its own (`cgc context create`) or use another backend.
+
 `CGC_EMBEDDED_BUFFER_POOL_MB` defaults to `4096` MiB for Kuzu/Ladybug. It controls the native buffer pool, not total process memory. For memory failures, record the engine version, pool, repository shape, and failing query; bound traversal depth and avoid assuming an output limit bounds native memory. See [operating notes](mcp-operating-notes.md#memory-response-limits-and-ownership).
 
 ## Indexing and watchers

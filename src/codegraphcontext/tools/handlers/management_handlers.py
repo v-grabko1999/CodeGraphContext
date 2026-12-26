@@ -54,7 +54,8 @@ def delete_repository(graph_builder: GraphBuilder, **args) -> Dict[str, Any]:
         if graph_builder.delete_repository_from_graph(repo_path, graph_name=graph_name):
             return {
                 "success": True,
-                "message": f"Repository '{repo_path}' deleted successfully."
+                "message": f"Repository '{repo_path}' deleted successfully.",
+                **({"lost_links_of": damaged} if (damaged := graph_builder.damaged()) and isinstance(damaged, list) else {}),
             }
         return {
             "success": False,

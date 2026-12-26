@@ -71,10 +71,11 @@ def watch_directory(code_watcher, list_repositories_func, add_code_func, **args)
         record = next((repo for repo in indexed_repos if repo_record_matches_path(repo, path_obj)), {})
         is_outdated = bool(record.get("outdated")) or record.get("unfinished") == "interrupted"
 
-        gone = []
+        gone, damaged = [], []
         if is_outdated:
             # what the watcher writes would stand beside what another version wrote
             gone = code_watcher.graph_builder.delete_for_rebuild(path_obj)
+            damaged = code_watcher.graph_builder.damaged()
         elif is_already_indexed:
             # Reconcile changes made while the watcher was stopped before live updates.
             code_watcher.watch_directory(
@@ -102,6 +103,7 @@ def watch_directory(code_watcher, list_repositories_func, add_code_func, **args)
             "details": "Use check_job_status to monitor the initial scan.",
             # its files are also those of these repositories, which went with it
             **({"deleted_with_it": gone} if gone else {}),
+            **({"lost_links_of": damaged} if damaged else {}),
         }
         
     except Exception as e:

@@ -345,6 +345,11 @@ class GraphBuilder:
         self._writer.write_binds_links(selected(build_binds_links(all_file_data, imports_map), 'source_path'))
         self._writer.write_previews_links(selected(build_previews_links(all_file_data, imports_map), 'preview_path'))
 
+    def damaged(self) -> List[str]:
+        """The other repositories that lost links with a deletion since this was last asked, a defect of KuzuDB."""
+        damaged, self._writer.damaged = self._writer.damaged, []
+        return damaged
+
     def link_cpp_methods(self, repo_path: Path) -> None:
         """Link the classes of C++ to their methods that are defined in other files."""
         self._writer.write_cpp_class_function_links(repo_path.resolve().as_posix())
