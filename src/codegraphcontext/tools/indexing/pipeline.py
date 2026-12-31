@@ -233,6 +233,7 @@ async def run_tree_sitter_index_async(
     index_summary: Optional[Dict[str, Any]] = None,
     *,
     _operation: Optional[IndexingOperation] = None,
+    write_paths: Optional[set[str]] = None,
 ) -> None:
     """Parse all discovered files, write symbols, then inheritance + CALLS."""
     if _operation is None:
@@ -240,7 +241,7 @@ async def run_tree_sitter_index_async(
             lambda operation: run_tree_sitter_index_async(
                 path, is_dependency, job_id, cgcignore_path, writer, job_manager,
                 parsers, get_parser, parse_file, add_minimal_file_node,
-                call_resolution_diagnostics, index_summary, _operation=operation,
+                call_resolution_diagnostics, index_summary, _operation=operation, write_paths=write_paths,
             )
         )
     # Per-phase wall time (summary["phase_seconds"]); published to the writer, which
@@ -250,7 +251,7 @@ async def run_tree_sitter_index_async(
         await _run_tree_sitter_phases(
             path, is_dependency, job_id, cgcignore_path, writer, job_manager, parsers,
             get_parser, parse_file, add_minimal_file_node, call_resolution_diagnostics,
-            index_summary, _operation, timings,
+            index_summary, _operation, timings, write_paths,
         )
 
 
@@ -269,6 +270,7 @@ async def _run_tree_sitter_phases(
     index_summary: Optional[Dict[str, Any]],
     _operation: IndexingOperation,
     timings: PhaseTimings,
+    write_paths: Optional[set[str]] = None,
 ) -> None:
     _operation.check_cancelled()
     if job_id:
@@ -276,7 +278,8 @@ async def _run_tree_sitter_phases(
 
     repo_root = path if path.is_dir() else path.parent.resolve()
     with timings.phase("discover"):
-        await _operation.run_in_thread(writer.add_repository_to_graph, repo_root, is_dependency)
+        if write_paths is None:
+            await _operation.run_in_thread(writer.add_repository_to_graph, repo_root, is_dependency)
         repo_name = repo_root.name
 
         files, _ignore_root = await _operation.run_in_thread(
@@ -363,7 +366,13 @@ async def _run_tree_sitter_phases(
     # IMPORTS edges are written inside add_file_to_graph and timed there as their
     # own phase (write_imports), which write_nodes excludes.
     with timings.phase("write_nodes"):
+        # For a managed refresh, keep the whole parse context for resolution,
+        # but only replace the files invalidated together by the caller.
         in_order = sorted(all_file_data, key=lambda data: str(data.get("path") or ""))
+        if write_paths is not None:
+            if len(in_order) != len(files):
+                raise RuntimeError("A file disappeared or failed to parse during synchronization")
+            in_order = [data for data in in_order if data.get("path") in write_paths]
         batches: Dict[int, List[Dict[str, Any]]] = {}  # by the id of their first file
         parsed = [data for data in in_order if "error" not in data]
         for batch in _batches(parsed, _BATCH_ROWS):

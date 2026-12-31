@@ -425,6 +425,9 @@ def _load_credentials(cli_context_flag: Optional[str] = None):
     # E.g. `DEFAULT_DATABASE=falkordb cgc index …` must not be overridden by
     # DEFAULT_DATABASE=neo4j sitting in ~/.codegraphcontext/.env
     for key, value in merged_config.items():
+        # Only a launcher may authorize automatic writes to a graph on read.
+        if key == "CGC_MCP_SYNC_ROOT":
+            continue
         if value is not None:  # Only set non-None values
             if key in runtime_env:
                 continue

@@ -5,7 +5,8 @@ Handles reading, writing, and validating configuration settings.
 Also manages the context system (config.yaml) alongside the existing .env file.
 """
 
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Dict, Any, List
@@ -735,9 +736,24 @@ def validate_config_value(key: str, value: str) -> tuple[bool, Optional[str]]:
     return True, None
 
 
+_index_config: ContextVar[Optional[Dict[str, str]]] = ContextVar("index_config", default=None)
+
+
+@contextmanager
+def index_config_snapshot():
+    """Share one set of settings across the parser threads of a managed MCP refresh."""
+    token = _index_config.set(load_config())
+    try:
+        yield
+    finally:
+        _index_config.reset(token)
+
+
 def get_config_value(key: str) -> Optional[str]:
     """Get a specific configuration value."""
-    config = load_config()
+    config = _index_config.get()
+    if config is None:
+        config = load_config()
     return config.get(key)
 
 

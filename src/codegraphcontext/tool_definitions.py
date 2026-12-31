@@ -6,6 +6,18 @@ _GRAPH_NAME_PROP = {
     "description": "Optional: Name of the FalkorDB graph to query. Each indexed repository can have its own graph. Use 'list_graphs' to see available graphs. Defaults to the server's configured graph name."
 }
 
+SYNC_TOOLS = {
+    name: {
+        "name": name,
+        "description": description,
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    }
+    for name, description in {
+        "get_index_status": "Compare the managed graph to the files on disk without updating it.",
+        "sync_code_graph": "Synchronize the managed graph and wait for a verified result. Graph reads do this automatically.",
+    }.items()
+}
+
 TOOLS = {
     "add_code_to_graph": {
         "name": "add_code_to_graph",

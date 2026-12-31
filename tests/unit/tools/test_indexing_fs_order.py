@@ -33,6 +33,8 @@ ALLOWED = {
     ("discovery.py", "safe_walk", "os.walk("):
         "top-down walk that prunes ignored dirs in place; discover_files_to_index returns the "
         "files sorted by POSIX path",
+    ("mcp_sync.py", "_inputs", "os.walk("):
+        "top-down pruning of .git; stamps are compared by path only, never used to order index writes",
     ("scip_indexer.py", "detect_project_lang", "path.rglob("):
         "counted with sum(); order is irrelevant",
 }

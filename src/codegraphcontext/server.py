@@ -39,7 +39,8 @@ from .cli.config_manager import (
 )
 
 # Import Tool Definitions and Handlers
-from .tool_definitions import TOOLS
+from .tool_definitions import SYNC_TOOLS, TOOLS
+from .tools.indexing import mcp_sync
 from jsonschema import Draft202012Validator
 from .tools.handlers import (
     analysis_handlers,
@@ -309,6 +310,7 @@ class MCPServer:
         self.graph_builder = GraphBuilder(self.db_manager, self.job_manager, loop)
         self.code_finder = CodeFinder(self.db_manager)
         self.code_watcher = CodeWatcher(self.graph_builder, self.job_manager)
+        self._managed = mcp_sync.binding(self)
         
         # Define the tool manifest that will be exposed to the AI assistant.
         self._init_tools()
@@ -318,9 +320,13 @@ class MCPServer:
         Defines the complete tool manifest for the LLM.
         """
         self.disabled_tools = self._load_disabled_tools()
+        catalog = TOOLS
+        if getattr(self, "_managed", None):
+            self.disabled_tools.update(mcp_sync.UNMANAGED_ONLY)
+            catalog = {**TOOLS, **SYNC_TOOLS}
         self.tools = {
             name: definition
-            for name, definition in TOOLS.items()
+            for name, definition in catalog.items()
             if name not in self.disabled_tools
         }
 
@@ -375,7 +381,7 @@ class MCPServer:
             if not normalized_name:
                 continue
 
-            if normalized_name in TOOLS:
+            if normalized_name in TOOLS or normalized_name in SYNC_TOOLS:
                 normalized_disabled.add(normalized_name)
             else:
                 unknown_tools.append(str(name))
@@ -823,7 +829,8 @@ class MCPServer:
             elif "path" in args and "repo_path" not in args and not path_means_file:
                 args["repo_path"] = args["path"]
 
-        definition = TOOLS.get(tool_name) if isinstance(tool_name, str) else None
+        managed = getattr(self, "_managed", None)
+        definition = SYNC_TOOLS.get(tool_name) if managed and tool_name in SYNC_TOOLS else TOOLS.get(tool_name)
         if definition is None:
             return {"error": f"Unknown tool: {tool_name}", "error_type": "unknown_tool"}
         errors = sorted(Draft202012Validator(definition["inputSchema"]).iter_errors(args), key=lambda e: str(list(e.absolute_path)))
@@ -866,7 +873,7 @@ class MCPServer:
             "analyze_architectural_evolution": self.analyze_architectural_evolution_tool,
         }
         handler = tool_map.get(tool_name)
-        if handler:
+        if handler or (managed and tool_name in SYNC_TOOLS):
             # The read-query ceiling is per tool (core/read_timeout.py):
             # to_thread copies this context, so read_driver() in the handler's
             # thread sees the tool name. A read that timed out anywhere in the
@@ -874,7 +881,10 @@ class MCPServer:
             # handler did with the exception (wrapped it, fell back, …).
             with tool_call_scope(tool_name) as timeouts:
                 try:
-                    result = await asyncio.to_thread(handler, **args)
+                    if managed and tool_name not in mcp_sync.NO_GRAPH_READ:
+                        result = await asyncio.to_thread(managed.call, tool_name, handler, args)
+                    else:
+                        result = await asyncio.to_thread(handler, **args)
                 except ReadQueryTimeout as exc:
                     result = timeout_error(exc)
             if timeouts and not (isinstance(result, dict) and result.get("timed_out")):

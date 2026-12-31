@@ -421,12 +421,13 @@ class IndexState:
         self._stamps = {str(file): _stamp(str(file)) for file in files}
         self.files: Dict[str, str] = {_normalize_path(file): _file_hash(Path(file)) for file in files}
         facts = project_config_facts(root.resolve(), files)
-        self.whole = _hash(
-            repr(
-                (_installed(), _settings(), _scip(root), sorted(facts.items()),
-                 [(str(path), _file_hash(path)) for path in _project_files(root, map(Path, files))], sorted(self.files.items()))
-            ).encode("utf-8", "surrogateescape")
-        )
+        project = [(str(path), _file_hash(path)) for path in _project_files(root, map(Path, files))]
+        self.inputs = set(facts) | {name for name, _ in project}
+        self._context = (_installed(), _settings(), _scip(root), sorted(facts.items()), project)
+        self.whole = self._digest(self.files)
+
+    def _digest(self, files: Dict[str, str]) -> str:
+        return _hash(repr((*self._context, sorted(files.items()))).encode("utf-8", "surrogateescape"))
 
     def was_edited(self) -> bool:
         """Whether a file was written since. An index may have read it before, after or in between."""
@@ -460,7 +461,9 @@ class IndexState:
             sorted(path for path, value in self.files.items() if before.get(path, value) != value),
             sorted(self.files.keys() - before.keys()),
             sorted(before.keys() - self.files.keys()),
-            other=True,
+            # Reconstruct the previous digest with today's non-source inputs.
+            # A difference requires a full index even if sources also changed.
+            other=self._digest(before) != whole,
         )
 
     def record(self, driver: Any, run: str) -> None:
